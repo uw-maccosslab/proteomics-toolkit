@@ -9,6 +9,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
+import pyarrow.parquet as pq
 
 
 def load_skyline_data(
@@ -522,6 +523,78 @@ def load_prism_peptide_data(
     ... )
     """
     return load_prism_data(parquet_file, metadata_file, protein_cols=peptide_cols)
+
+
+def load_prism_residuals(
+    residuals_file: str,
+    proteins_file: Optional[str] = None,
+    metadata_file: Optional[str] = None,
+) -> Tuple[pd.DataFrame, Optional[pd.DataFrame], List[str]]:
+    """
+    Load PRISM's median-polish residuals (``corrected_proteins_residuals.parquet``).
+
+    A residual is how far one peptide sits from what its protein's rollup predicts in one
+    sample. Testing residuals asks whether a peptide changes differently from the rest of
+    its protein (a modification, cleavage, variant or isoform), which neither the protein
+    nor the peptide abundance answers alone.
+
+    **The values are already log2 and centered near zero.** Set
+    ``config.log_transform_before_stats = False`` when testing them; a log transform would
+    turn every negative residual into a missing value.
+
+    The file has one row per (protein group, peptide), so a degenerate peptide - one shared
+    by several groups - has a row, and a different residual, in each. ``n_groups`` and
+    ``is_shared`` mark them: a change in a shared peptide cannot be assigned to one protein.
+
+    Parameters
+    ----------
+    residuals_file : str
+        Path to the residuals parquet.
+    proteins_file : str, optional
+        Path to ``corrected_proteins.parquet``, to add each group's gene and description.
+    metadata_file : str, optional
+        Path to the sample metadata CSV.
+
+    Returns
+    -------
+    residuals : pd.DataFrame
+        ``feature_id`` ("<protein_group>|<peptide>", unique), ``protein_group``,
+        ``PeptideModifiedSequenceUnimodIds``, ``n_groups``, ``is_shared``, any annotation
+        from ``proteins_file``, then the sample columns.
+    metadata : pd.DataFrame or None
+        Sample metadata if ``metadata_file`` was given.
+    sample_columns : list of str
+        Sample column names, with batch suffix if present.
+    """
+    peptide_col = "PeptideModifiedSequenceUnimodIds"
+    keys = ["protein_group", peptide_col]
+    data, metadata, sample_columns = load_prism_data(residuals_file, metadata_file)
+    missing = [c for c in keys if c not in data.columns]
+    if missing:
+        raise ValueError(f"{residuals_file} is not a PRISM residuals file: it has no {missing} column(s)")
+    if data.duplicated(keys).any():
+        raise ValueError(f"{residuals_file} repeats a (protein group, peptide) pair")
+
+    annotation = data[keys].copy()
+    annotation.insert(0, "feature_id", annotation["protein_group"] + "|" + annotation[peptide_col])
+    annotation["n_groups"] = annotation.groupby(peptide_col)["protein_group"].transform("size")
+    annotation["is_shared"] = annotation["n_groups"] > 1
+    if proteins_file:
+        wanted = [
+            "protein_group",
+            "leading_protein",
+            "leading_name",
+            "leading_uniprot_id",
+            "leading_gene_name",
+            "leading_description",
+        ]
+        available = set(pq.ParquetFile(proteins_file).schema_arrow.names)
+        proteins = pd.read_parquet(proteins_file, columns=[c for c in wanted if c in available])
+        annotation = annotation.merge(proteins, on="protein_group", how="left", validate="many_to_one")
+    annotation.index = data.index
+    residuals = pd.concat([annotation, data[sample_columns]], axis=1)
+    print(f"Residuals: {len(residuals)} rows, {int(annotation['is_shared'].sum())} from peptides shared between groups")
+    return residuals, metadata, sample_columns
 
 
 def load_diann_data(

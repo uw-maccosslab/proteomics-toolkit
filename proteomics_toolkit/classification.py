@@ -870,6 +870,162 @@ def run_binary_classification(
     return result
 
 
+def run_covariate_adjusted_classification(
+    features,
+    group_labels,
+    covariates=None,
+    n_top_features=50,
+    n_splits=5,
+    n_repeats=10,
+    n_permutations=200,
+    C=0.01,
+    random_state=42,
+    n_jobs=1,
+):
+    """Classify two groups from features with the effect of covariates removed.
+
+    For groups that also differ in age, sex or another known variable: a classifier can
+    then score well by predicting the covariate. Two results are reported side by side -
+    how well the covariates alone separate the groups, and how well the features do once
+    the covariates' linear effect is removed from them.
+
+    Everything learned is learned inside each training fold: the covariate regressions, the
+    top ``n_top_features`` by absolute Welch t, the scaling and the L2 logistic regression.
+
+    **AUCs below 0.5 are reported as they are.** :func:`run_binary_classification` flips
+    them, which lifts the average AUC of pure noise above 0.5; here noise averages 0.5.
+
+    The null follows Freedman and Lane: the features' residuals on the covariates are
+    re-dealt among samples and the whole procedure is rerun, which keeps the link between
+    groups and covariates and breaks only the one between features and groups.
+
+    Args:
+        features: Samples x features DataFrame, log scale. Features with NaN are dropped.
+        group_labels: Series of two labels, indexed by sample.
+        covariates: Optional samples x covariates DataFrame, numeric or categorical.
+        n_top_features: Features chosen in each training fold.
+        n_splits: Stratified folds.
+        n_repeats: Repeats of the cross-validation, averaged. Each permutation uses at most
+            3, so the null is slightly wider than the observed AUC's and the P-value
+            slightly conservative.
+        n_permutations: Permutations for the P-value. 0 skips it.
+        C: Inverse L2 penalty of the logistic regression.
+        random_state: Seed.
+        n_jobs: Parallel jobs over the permutations.
+
+    Returns:
+        Dict: ``auc`` and ``auc_sd`` (mean and SD over repeats of the mean fold AUC),
+        ``covariate_auc`` (None without covariates), ``p_value`` (one-sided), ``null_aucs``,
+        ``selection_frequency`` (Series, share of training folds that chose each feature),
+        ``predictions`` (mean held-out probability of the second class), ``class_names``,
+        ``n_samples`` and ``n_features``.
+    """
+    from joblib import Parallel, delayed
+
+    labels = group_labels.dropna()
+    samples = [s for s in features.index if s in set(labels.index)]
+    if covariates is not None:
+        complete = set(covariates.dropna().index)
+        dropped = [s for s in samples if s not in complete]
+        if dropped:
+            logger.warning("Dropping %d samples with a missing covariate", len(dropped))
+        samples = [s for s in samples if s in complete]
+    X_frame = features.loc[samples].dropna(axis=1)
+    class_names, y = np.unique(labels.loc[samples].to_numpy(), return_inverse=True)
+    if len(class_names) != 2:
+        raise ValueError(f"Need exactly two groups; got {list(class_names)}")
+    if np.bincount(y).min() < n_splits:
+        raise ValueError(f"The smaller group has {np.bincount(y).min()} samples, fewer than n_splits={n_splits}")
+    X = X_frame.to_numpy(dtype=float)
+    if covariates is None:
+        Z = np.empty((len(y), 0))
+    else:
+        Z = pd.get_dummies(covariates.loc[samples], drop_first=True, dtype=float).to_numpy(dtype=float)
+
+    auc, auc_sd, counts, probabilities = _adjusted_cv_auc(X, y, Z, n_top_features, n_splits, n_repeats, C, random_state)
+    covariate_auc = None
+    if Z.shape[1]:
+        # The covariates themselves as the features: nothing removed, all kept.
+        covariate_auc = _adjusted_cv_auc(
+            Z, y, np.empty((len(y), 0)), Z.shape[1], n_splits, n_repeats, 1.0, random_state
+        )[0]
+
+    null_aucs = np.array([])
+    p_value = None
+    if n_permutations:
+        design = np.column_stack([np.ones(len(y)), Z])
+        residuals = X - design @ np.linalg.lstsq(design, X, rcond=None)[0]
+        seeds = np.random.SeedSequence(random_state).generate_state(n_permutations)
+        null_repeats = min(n_repeats, 3)
+
+        def one(seed):
+            order = np.random.default_rng(seed).permutation(len(y))
+            return _adjusted_cv_auc(
+                residuals[order], y, Z, n_top_features, n_splits, null_repeats, C, int(seed % (2**31))
+            )[0]
+
+        null_aucs = np.array(Parallel(n_jobs=n_jobs)(delayed(one)(s) for s in seeds))
+        p_value = float((1 + (null_aucs >= auc).sum()) / (1 + n_permutations))
+
+    return {
+        "auc": auc,
+        "auc_sd": auc_sd,
+        "covariate_auc": covariate_auc,
+        "p_value": p_value,
+        "null_aucs": null_aucs,
+        "selection_frequency": pd.Series(counts / (n_splits * n_repeats), index=X_frame.columns).sort_values(
+            ascending=False, kind="stable"
+        ),
+        "predictions": pd.Series(probabilities, index=samples),
+        "class_names": class_names,
+        "n_samples": len(y),
+        "n_features": X.shape[1],
+    }
+
+
+def _adjusted_cv_auc(X, y, Z, n_top_features, n_splits, n_repeats, C, seed):
+    """Repeated stratified CV of the covariate-adjusted classifier.
+
+    Returns (mean AUC, SD over repeats, times each feature was chosen, mean held-out probability).
+    """
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.metrics import roc_auc_score
+    from sklearn.model_selection import StratifiedKFold
+
+    # scikit-learn 1.10 replaced C with alpha = 1/C.
+    penalty = {"alpha": 1 / C} if "alpha" in LogisticRegression().get_params() else {"C": C}
+    counts = np.zeros(X.shape[1])
+    probabilities = np.zeros(len(y))
+    repeat_aucs = []
+    for repeat in range(n_repeats):
+        fold_aucs = []
+        folds = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=(seed + repeat) % (2**32))
+        for train, test in folds.split(X, y):
+            X_train, X_test = X[train], X[test]
+            if Z.shape[1]:
+                design = np.column_stack([np.ones(len(train)), Z[train]])
+                beta = np.linalg.lstsq(design, X_train, rcond=None)[0]
+                X_train = X_train - design @ beta
+                X_test = X_test - np.column_stack([np.ones(len(test)), Z[test]]) @ beta
+            if n_top_features < X.shape[1]:
+                g0, g1 = X_train[y[train] == 0], X_train[y[train] == 1]
+                se = np.sqrt(g0.var(axis=0, ddof=1) / len(g0) + g1.var(axis=0, ddof=1) / len(g1))
+                t = np.divide(np.abs(g1.mean(axis=0) - g0.mean(axis=0)), se, out=np.zeros_like(se), where=se > 0)
+                top = np.argpartition(-t, n_top_features)[:n_top_features]
+            else:
+                top = np.arange(X.shape[1])
+            counts[top] += 1
+            mean, sd = X_train[:, top].mean(axis=0), X_train[:, top].std(axis=0)
+            sd[sd == 0] = 1.0
+            model = LogisticRegression(max_iter=2000, class_weight="balanced", **penalty)
+            model.fit((X_train[:, top] - mean) / sd, y[train])
+            p = model.predict_proba((X_test[:, top] - mean) / sd)[:, 1]
+            probabilities[test] += p / n_repeats
+            fold_aucs.append(roc_auc_score(y[test], p))
+        repeat_aucs.append(np.mean(fold_aucs))
+    return float(np.mean(repeat_aucs)), float(np.std(repeat_aucs)), counts, probabilities
+
+
 def relabel_features_with_genes(
     feature_ids,
     annotation_df,

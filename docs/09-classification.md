@@ -114,6 +114,26 @@ the *full dataset* (used to fit the final model for reporting
 `feature_importances`). The cross-validated AUC reflects the per-fold
 selections rather than this full-data list.
 
+## Groups that also differ in age or another covariate
+
+If one group is older, a classifier can score well by predicting age.
+`run_covariate_adjusted_classification` removes the covariates from the features inside each
+training fold and reports what the covariates achieve alone beside it.
+
+```python
+r = ptk.run_covariate_adjusted_classification(
+    features,            # samples x features, log scale
+    group_labels,        # Series indexed by sample
+    covariates=meta[['Age', 'Sex']],
+    n_jobs=4,
+)
+r['auc'], r['p_value']   # features, covariates removed
+r['covariate_auc']       # covariates alone: the bar to clear
+```
+
+Unlike `run_binary_classification`, it does not flip AUCs below 0.5, so pure noise averages
+0.5.
+
 ## Comparing multiple methods
 
 ```python

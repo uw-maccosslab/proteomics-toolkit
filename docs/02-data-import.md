@@ -93,6 +93,24 @@ protein_annotations['Protein'] = protein_annotations.index  # re-add for lookups
 > proteins inferred via shared peptides, not low-confidence
 > identifications. The column is being removed from PRISM output.
 
+### Peptide residuals
+
+PRISM also writes how far each peptide sits from what its protein's rollup predicts in each
+sample. Testing these asks whether a peptide changes differently from the rest of its
+protein (a modification, cleavage, variant or isoform).
+
+```python
+residuals, metadata, sample_cols = ptk.load_prism_residuals(
+    'PRISM-Output/corrected_proteins_residuals.parquet',
+    proteins_file='PRISM-Output/corrected_proteins.parquet',   # adds gene and description
+    metadata_file='PRISM-Output/sample_metadata.csv',
+)
+config.log_transform_before_stats = False   # residuals are already log2, centered near zero
+```
+
+A peptide shared by several protein groups has one row, and one residual, per group.
+`is_shared` marks these rows: a change in one cannot be assigned to a single protein.
+
 ## DIA-NN `pg_matrix.tsv`
 
 ```python

@@ -93,6 +93,7 @@ The toolkit includes comprehensive validation with clear error messages:
 
 from . import (
     classification,  # Binary classification and fold-change PCA
+    cross_matrix,  # Two fluids or fractions from the same subjects
     data_import,  # Data loading and parsing
     datasets,  # Bundled example datasets
     enrichment,  # Gene set enrichment analysis
@@ -127,8 +128,14 @@ from .classification import (
     plot_shap_summary,  # Beeswarm / bar summary of SHAP values
     relabel_features_with_genes,  # Map pipeline IDs -> gene names for plot labels
     run_binary_classification,  # LOO/k-fold CV binary classification
+    run_covariate_adjusted_classification,  # Classification with covariates removed in-fold + null
     run_rfecv_stability,  # Nested-CV RFE with stability selection + null
     select_features_by_mad,  # Unsupervised feature ranking by MAD
+)
+from .cross_matrix import (
+    cross_matrix_correlation,  # Per-feature correlation between two fluids across subjects
+    marker_set_enrichment,  # Competitive rank test of marker sets
+    match_samples_across_matrices,  # Are two samples labeled as one subject from one person?
 )
 from .data_import import (
     BATCH_SUFFIX_DELIMITER,  # The batch suffix delimiter: __@__
@@ -139,6 +146,7 @@ from .data_import import (
     load_fasta_sequences,  # Parse a FASTA file into {accession -> sequence}
     load_prism_data,  # Load PRISM parquet output (corrected_proteins.parquet)
     load_prism_peptide_data,  # Load PRISM peptide parquet (corrected_peptides.parquet)
+    load_prism_residuals,  # Load PRISM median-polish residuals, shared peptides flagged
     load_skyline_data,  # Main function: Load protein/peptide data + metadata
     strip_batch_suffix,  # Strip batch suffix to get short sample names
 )
@@ -282,6 +290,7 @@ __all__ = [
     "load_skyline_data",  # ESSENTIAL: Load protein data + metadata
     "load_prism_data",  # Load PRISM parquet output (corrected_proteins.parquet)
     "load_prism_peptide_data",  # Load PRISM peptide parquet (corrected_peptides.parquet)
+    "load_prism_residuals",  # Load PRISM median-polish residuals, shared peptides flagged
     "load_diann_data",  # Load DIA-NN report.pg_matrix.tsv protein-group matrix
     "load_fasta_sequences",  # Parse a FASTA file into {accession -> sequence}
     "clean_sample_names",  # Clean and standardize sample column names
@@ -372,6 +381,7 @@ __all__ = [
     "merge_enrichment_results",  # Merge multiple enrichment DataFrames
     # CLASSIFICATION - Binary group discrimination and multi-class importance
     "run_binary_classification",  # LOO/k-fold CV binary classification
+    "run_covariate_adjusted_classification",  # Classification with covariates removed in-fold + null
     "run_rfecv_stability",  # Nested-CV RFE with stability selection + null
     "plot_selection_frequency",  # Lollipop of RFECV selection frequency
     "select_features_by_mad",  # Unsupervised feature ranking by MAD
@@ -390,6 +400,11 @@ __all__ = [
     # MULTIVARIATE - Variance partitioning and ordination tests
     "multivariate",  # Module access
     "permanova",  # PERMANOVA on a metadata factor
+    # CROSS-MATRIX - Two fluids or fractions from the same subjects
+    "cross_matrix",  # Module access
+    "match_samples_across_matrices",  # Sample-identity check from the data
+    "cross_matrix_correlation",  # Per-feature correlation between two fluids
+    "marker_set_enrichment",  # Competitive rank test of marker sets
     # REGRESSION - Continuous-outcome prediction with nested CV
     "regression",  # Module access
     "run_elasticnet_regression",  # Nested-CV ElasticNet regression with stability selection + null
