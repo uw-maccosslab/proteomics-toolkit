@@ -10,7 +10,10 @@
 
 ## Bug Fixes
 
-<!-- Description of the bug and its impact, then what was fixed. -->
+- **Logistic-regression classification failed with scikit-learn 1.10.** That release
+  removed the `penalty` argument, so `run_binary_classification` with the
+  `logistic_regression` method raised `TypeError`. It now builds the same L1 model through
+  the helper `run_rfecv_stability` uses, which supports both old and new versions.
 
 ## Performance
 

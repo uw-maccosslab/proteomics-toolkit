@@ -574,7 +574,6 @@ def run_binary_classification(
             'fold_roc_data': List of (fpr, tpr, auc) tuples per fold.
     """
     from sklearn.ensemble import RandomForestClassifier
-    from sklearn.linear_model import LogisticRegression
     from sklearn.metrics import (
         accuracy_score,
         auc,
@@ -665,7 +664,7 @@ def run_binary_classification(
     # Set up classifier factory (create fresh per fold)
     def make_clf():
         if method == "logistic_regression":
-            return LogisticRegression(max_iter=5000, solver="saga", penalty="l1", C=1.0, random_state=42)
+            return _make_rfe_estimator("logistic_l1", random_state=42)
         elif method == "random_forest":
             return RandomForestClassifier(
                 n_estimators=100, max_depth=10, min_samples_split=5, min_samples_leaf=2, random_state=42, n_jobs=-1
