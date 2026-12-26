@@ -48,6 +48,7 @@ protein_data, peptide_data, metadata, sample_cols = ptk.datasets.load_example_da
 | Results visualization | [07-visualization.md](07-visualization.md) | Volcano, summary tables, grouped heatmaps |
 | Gene set enrichment | [08-enrichment.md](08-enrichment.md) | Enrichr API via `run_differential_enrichment`; column reference |
 | Binary classification | [09-classification.md](09-classification.md) | Per-subject fold-changes, PCA, LOO/k-fold CV, ROC comparison |
+| Two fluids from the same subjects | [13-cross-matrix.md](13-cross-matrix.md) | Sample-identity check, cross-fluid correlation, marker-set test |
 | Export | [10-export.md](10-export.md) | Timestamped reproducible exports |
 | Common pitfalls | [11-pitfalls.md](11-pitfalls.md) | Gotchas and fixes |
 | Continuous-outcome regression | [12-regression.md](12-regression.md) | Nested-CV ElasticNet regression, selection frequency, permutation null |

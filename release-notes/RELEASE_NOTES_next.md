@@ -2,15 +2,37 @@
 
 ## Overview
 
-<!-- One paragraph: what this release is about. -->
+Adds tools for studies that measured two biofluids from the same people, a loader for
+PRISM's peptide residuals, and a classifier for groups that also differ in age or another
+covariate. Fixes logistic-regression classification under scikit-learn 1.10.
 
 ## New Features
 
-<!-- New functions/modules, with the problem each solves. -->
+- **New `cross_matrix` module, for two matrices measured on the same subjects** (plasma and
+  CSF from one donor, for example) that were acquired and normalized separately, so their
+  absolute abundances are not on one scale.
+  - `match_samples_across_matrices()` checks from the data that two samples labeled as one
+    subject come from one person.
+  - `cross_matrix_correlation()` correlates each feature between the matrices across
+    subjects, optionally with covariates removed, with a null that re-pairs subjects.
+  - `marker_set_enrichment()` tests whether marker sets sit higher or lower than every
+    other measured feature.
+- **`load_prism_residuals()`** loads `corrected_proteins_residuals.parquet`: how far each
+  peptide sits from what its protein's rollup predicts. The values are already log2, so
+  test them with `log_transform_before_stats = False`. Peptides shared by several protein
+  groups are marked (`n_groups`, `is_shared`).
+- **`run_covariate_adjusted_classification()`** is for groups that also differ in age, sex
+  or another known variable, where a classifier can score well by predicting the
+  covariate. It removes the covariates inside each training fold, reports what the
+  covariates achieve alone, and gives a permutation P-value that keeps the link between
+  groups and covariates. AUCs below 0.5 are reported as they are.
 
 ## Bug Fixes
 
-<!-- Description of the bug and its impact, then what was fixed. -->
+- **Logistic-regression classification failed with scikit-learn 1.10.** That release
+  removed the `penalty` argument, so `run_binary_classification` with the
+  `logistic_regression` method raised `TypeError`. It now builds the same L1 model through
+  the helper `run_rfecv_stability` uses, which supports both old and new versions.
 
 ## Performance
 
@@ -24,6 +46,11 @@ options, renamed APIs, etc). Omit this section if there are no breaking
 changes. -->
 
 ## Testing
+
+- New `tests/test_cross_matrix.py`, `tests/test_prism_residuals.py` and
+  `tests/test_adjusted_classification.py` cover the new functions on simulated data with
+  known answers, including swapped samples, pure noise and a group difference that is only
+  a covariate difference.
 
 - **New `tests/test_public_api.py` checks that a change keeps working what code outside
   this repository calls.** The lab's notebooks, Skyline-PRISM's parity fixtures and
