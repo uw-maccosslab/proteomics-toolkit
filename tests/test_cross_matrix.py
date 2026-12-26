@@ -85,6 +85,42 @@ def test_correlation_removes_a_shared_covariate():
     assert (adjusted["P.Value"] < 0.05).mean() == pytest.approx(0.05, abs=0.05)
 
 
+@pytest.mark.parametrize("method", ["spearman", "pearson"])
+def test_correlation_removes_a_strong_skewed_covariate(method):
+    """Regressing ranks instead of values left a median r of 0.2 to 0.4 here."""
+    for seed in range(3):
+        rng = np.random.default_rng(seed)
+        names = [f"S{i}" for i in range(80)]
+        age = rng.exponential(size=80)
+        a, b = (pd.DataFrame(2 * age + rng.normal(size=(500, 80)), columns=names) for _ in range(2))
+        res = cross_matrix_correlation(a, b, pd.Series(age, index=names), method=method, n_permutations=0)
+        assert abs(res["r"].median()) < 0.03
+        assert (res["P.Value"] < 0.05).mean() < 0.1
+
+
+def test_adjusted_spearman_handles_constant_rows_and_keeps_shared_signal():
+    a, b = _paired()
+    cov = pd.DataFrame({"age": np.random.default_rng(4).normal(60, 8, 40)}, index=a.columns)
+    a.loc["F000"] = b.loc["F000"] = 23.3  # rounding error in the residuals must not be ranked
+    res = cross_matrix_correlation(a, b, covariates=cov, n_permutations=0)
+    assert np.isnan(res.loc["F000", "r"])
+    assert res.loc[[f"F{i:03d}" for i in range(1, 60)], "r"].min() > 0.6
+
+
+def test_missing_values_are_reported(caplog):
+    a, b = _paired()
+    a.iloc[:5, 0] = np.nan
+    with caplog.at_level("WARNING"):
+        assert len(cross_matrix_correlation(a, b, n_permutations=0)) == len(a) - 5
+    assert "Dropping 5 of 300" in caplog.text
+    a["S03"] = np.nan
+    for function in (cross_matrix_correlation, match_samples_across_matrices):
+        with pytest.raises(ValueError, match="S03"):
+            function(a, b)
+    with pytest.raises(ValueError, match="no feature names"):
+        cross_matrix_correlation(a, b.rename(index=lambda f: f"other_{f}"))
+
+
 def test_correlation_permutation_null():
     a, b = _paired(n_shared=250)
     assert cross_matrix_correlation(a, b, n_permutations=99).attrs["median_r_p_value"] == 0.01

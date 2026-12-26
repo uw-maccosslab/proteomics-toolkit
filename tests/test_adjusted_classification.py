@@ -58,6 +58,30 @@ def test_reproducible_and_drops_missing_covariates():
     np.testing.assert_array_equal(runs[0]["null_aucs"], runs[1]["null_aucs"])
 
 
+def test_numeric_covariate_is_not_split_into_levels():
+    """A Series or object column of ages became one category per age, with an AUC near 0.5."""
+    features, labels, cov = _data(4, n=80, age_gap=1.0, age_effect=0.5, group_effect=1.5)
+    options = {"n_top_features": 10, "n_repeats": 1, "n_permutations": 0}
+    expected = run_covariate_adjusted_classification(features, labels, cov, **options)
+    assert expected["auc"] > 0.85
+    for same in (cov["age"], cov.astype(object)):
+        res = run_covariate_adjusted_classification(features, labels, same, **options)
+        assert (res["auc"], res["covariate_auc"]) == (expected["auc"], expected["covariate_auc"])
+
+
+def test_categories_and_numbers_stored_as_text():
+    features, labels, cov = _data(5)
+    cov["sex"] = np.tile(["F", "M"], 30)
+    cov["batch"] = np.tile(["1", "2", "3"], 20)
+    options = {"n_repeats": 1, "n_permutations": 0}
+    coded = cov.assign(sex=cov["sex"].eq("M") * 1.0, b2=cov["batch"].eq("2") * 1.0, b3=cov["batch"].eq("3") * 1.0)
+    text = run_covariate_adjusted_classification(features, labels, cov, **options)
+    dummies = run_covariate_adjusted_classification(features, labels, coded.drop(columns="batch"), **options)
+    assert text["auc"] == pytest.approx(dummies["auc"])
+    with pytest.raises(ValueError, match="stored as text"):
+        run_covariate_adjusted_classification(features, labels, cov[["age"]].astype(str), **options)
+
+
 def test_refuses_wrong_groups():
     features, labels, _ = _data(3)
     with pytest.raises(ValueError, match="exactly two"):

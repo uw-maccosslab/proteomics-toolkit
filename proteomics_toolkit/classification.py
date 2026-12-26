@@ -16,6 +16,8 @@ import logging
 import numpy as np
 import pandas as pd
 
+from ._covariates import covariate_columns
+
 logger = logging.getLogger(__name__)
 
 
@@ -902,7 +904,9 @@ def run_covariate_adjusted_classification(
     Args:
         features: Samples x features DataFrame, log scale. Features with NaN are dropped.
         group_labels: Series of two labels, indexed by sample.
-        covariates: Optional samples x covariates DataFrame, numeric or categorical.
+        covariates: Optional samples x covariates DataFrame (or a Series for one), numeric or
+            categorical. Numbers stored as text are categories: convert them. More columns
+            than half of a training fold are refused.
         n_top_features: Features chosen in each training fold.
         n_splits: Stratified folds.
         n_repeats: Repeats of the cross-validation, averaged. Each permutation uses at most
@@ -925,6 +929,8 @@ def run_covariate_adjusted_classification(
     labels = group_labels.dropna()
     samples = [s for s in features.index if s in set(labels.index)]
     if covariates is not None:
+        if isinstance(covariates, pd.Series):
+            covariates = covariates.to_frame()
         complete = set(covariates.dropna().index)
         dropped = [s for s in samples if s not in complete]
         if dropped:
@@ -940,7 +946,8 @@ def run_covariate_adjusted_classification(
     if covariates is None:
         Z = np.empty((len(y), 0))
     else:
-        Z = pd.get_dummies(covariates.loc[samples], drop_first=True, dtype=float).to_numpy(dtype=float)
+        smallest_training_fold = len(y) - int(np.ceil(len(y) / n_splits))
+        Z = covariate_columns(covariates.loc[samples], smallest_training_fold)
 
     auc, auc_sd, counts, probabilities = _adjusted_cv_auc(X, y, Z, n_top_features, n_splits, n_repeats, C, random_state)
     covariate_auc = None

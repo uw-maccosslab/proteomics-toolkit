@@ -5,7 +5,9 @@ the two were acquired and normalized separately, their absolute abundances are n
 scale. These functions compare what is: how subjects rank within each matrix.
 
 Both matrices are features x subjects, on a log scale, with the same feature and subject
-names.
+names. Only features measured in every subject of both are used, and the number dropped is
+logged. A peptide that a coding variant removes is a good fingerprint: if it is stored as
+missing, fill it with a low value before matching samples.
 
 ## Do the paired samples come from the same person?
 
@@ -28,6 +30,9 @@ with `best_b_score` and `best_a_score`.
 r = ptk.cross_matrix_correlation(plasma, csf, covariates=meta[['Age', 'Sex']])
 r.attrs['median_r'], r.attrs['median_r_p_value']   # the proteome as a whole
 ```
+
+The covariates are removed from the values before ranking. Pass a number such as age as a
+number: text is treated as a category.
 
 A high correlation can come from genetics or an acute-phase response as well as from exchange
 between the fluids.
